@@ -1,11 +1,21 @@
-name: HG5382A3 6.18 kernel-first + full packages
+name: HG5382A3 6.18 auto build (upstream-triggered, flash-ready FIT)
 on:
+  schedule:
+    - cron: '0 */6 * * *'
   workflow_dispatch:
-
+    inputs:
+      force:
+        description: 'Force rebuild even if upstream commit unchanged'
+        type: boolean
+        default: true
+permissions:
+  contents: write
 env:
   BCM_DIR: /home/runner/bcm
   CCACHE_DIR: /home/runner/.ccache
   FIT_ORIG: stock/bootfs2_stock.bin
+  UPSTREAM_REPO: https://github.com/crysister/bcm685xx-immortalwrt.git
+  PYTHONPATH: stock
 
 jobs:
   build:
@@ -36,13 +46,45 @@ jobs:
           key: bcm685xx-618-hg5382a3-cache-v1
           restore-keys: bcm685xx-618-hg5382a3-cache-
 
-      - name: Clone upstream 6.18 tree (cached)
+      - name: Check upstream HEAD commit
+        id: check
         run: |
-          if [ ! -d "$BCM_DIR/.git" ]; then
-            git clone --depth 1 https://github.com/crysister/bcm685xx-immortalwrt.git "$BCM_DIR"
+          SHA=$(git ls-remote "$UPSTREAM_REPO" HEAD | awk '{print $1}')
+          LAST=$(cat stock/last_upstream_sha 2>/dev/null || true)
+          echo "upstream=$SHA last=$LAST"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          if [ "$SHA" = "$LAST" ] && [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Skip (upstream unchanged)
+        if: steps.check.outputs.changed == 'false'
+        run: echo "Upstream ${{ steps.check.outputs.sha }} unchanged, nothing to build."
+
+      - name: Clone / update upstream at exact SHA
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          SHA="${{ steps.check.outputs.sha }}"
+          if [ -d "$BCM_DIR/.git" ]; then
+            git -C "$BCM_DIR" fetch --depth 1 origin "$SHA"
+            git -C "$BCM_DIR" checkout --detach FETCH_HEAD
+            git -C "$BCM_DIR" reset --hard FETCH_HEAD
+          else
+            TMP=$(mktemp -d)
+            git clone --depth 1 "$UPSTREAM_REPO" "$TMP/bcm"
+            git -C "$TMP/bcm" fetch --depth 1 origin "$SHA"
+            git -C "$TMP/bcm" checkout --detach FETCH_HEAD
+            mkdir -p "$BCM_DIR"
+            cp -a "$TMP/bcm/.git" "$BCM_DIR/"
+            rm -rf "$TMP"
+            git -C "$BCM_DIR" reset --hard HEAD
+          fi
+          echo "Upstream HEAD: $(git -C "$BCM_DIR" rev-parse HEAD)"
+
       - name: Configure
+        if: steps.check.outputs.changed == 'true'
         working-directory: ${{ env.BCM_DIR }}
         run: |
           cp feeds.conf.default feeds.conf
@@ -54,41 +96,66 @@ jobs:
           echo "CONFIG_MTD_UBI_BLOCK=y" >> .config
           make defconfig
 
-      - name: Patch PSCI SYSTEM_RESET2 vendor level-3 reset for HG5382A3
-        run: |
-          SRC=$(find "$BCM_DIR/build_dir" -path '*/linux-6.18*/drivers/firmware/arm/psci/psci.c' -type f | head -1)
-          echo "PSCI source: $SRC"
-          test -n "$SRC"
-          python3 stock/patch_psci.py "$SRC"
-          grep -n 'VENDOR_START' "$SRC"
-
-      - name: Build toolchain + kernel only (fast)
+      - name: Patch kernel (PSCI vendor level-3 reset) + build kernel
+        if: steps.check.outputs.changed == 'true'
         working-directory: ${{ env.BCM_DIR }}
         run: |
           make -j$(nproc) toolchain/install
+          make -j$(nproc) target/linux/prepare
+          SRC=$(find "$BCM_DIR/build_dir" -path '*/linux-6.18*/drivers/firmware/arm/psci/psci.c' -type f | head -1)
+          echo "PSCI source: $SRC"
+          test -n "$SRC"
+          python3 "$GITHUB_WORKSPACE/stock/patch_psci.py" "$SRC"
+          grep -n 'VENDOR_START' "$SRC"
           make -j$(nproc) target/linux/compile
 
-      - name: Generate bootfs2 FIT immediately
+      - name: Build flash-ready bootfs2 FIT (all HG5382A3 DTB patches applied)
+        if: steps.check.outputs.changed == 'true'
         run: |
           IMG=$(find "$BCM_DIR/build_dir" -path '*/linux-6.18*/arch/arm64/boot/Image' -type f | head -1)
           echo "Found Image: $IMG"
           test -n "$IMG"
           xz --format=lzma -6 -c "$IMG" > Image.lzma
-          python3 stock/fit_repack.py Image.lzma bootfs2_new.bin
-          ls -lh Image.lzma bootfs2_new.bin
+          cp stock/fit_fdt_968560REF.bin dtb0.dtb
+          python3 stock/dtb_patch2.py dtb0.dtb dtb1.dtb
+          python3 stock/dtb_patch3.py dtb1.dtb dtb2.dtb
+          python3 stock/dtb_patch4.py dtb2.dtb dtb3.dtb
+          python3 stock/dtb_patch5.py dtb3.dtb dtb4.dtb
+          FIT_DTB=dtb4.dtb python3 stock/fit_repack.py Image.lzma bootfs2_618_hg.bin
+          echo "CRC32: $(python3 -c 'import zlib;print(hex(zlib.crc32(open("bootfs2_618_hg.bin","rb").read())))')"
+          ls -lh bootfs2_618_hg.bin
 
-      - name: Upload bootfs2 FIT (early, do not wait for full packages)
+      - name: Upload flash-ready FIT artifact
+        if: steps.check.outputs.changed == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: bootfs2-fit
-          path: bootfs2_new.bin
-          retention-days: 30
+          path: bootfs2_618_hg.bin
+          retention-days: 90
 
-      - name: Continue full packages build in background
+      - name: Publish flash-ready FIT to Release + record upstream SHA
+        if: steps.check.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SHA="${{ steps.check.outputs.sha }}"
+          TAG="hg5382a3-618-$(date -u +%Y%m%d-%H%M)"
+          gh release create "$TAG" bootfs2_618_hg.bin \
+            --title "HG5382A3 6.18 flash-ready bootfs2" \
+            --notes "Upstream crysister/bcm685xx-immortalwrt @ $SHA ; FIT includes all HG5382A3 DTB + PSCI level-3 reset patches. Flash directly with U-Boot ubi write 0x10000000 bootfs2 <size>."
+          echo "$SHA" > stock/last_upstream_sha
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add stock/last_upstream_sha
+          git diff --cached --quiet || { git commit -m "Record upstream $SHA"; git push; }
+
+      - name: Continue full packages build (optional, for rootfs)
+        if: steps.check.outputs.changed == 'true'
         working-directory: ${{ env.BCM_DIR }}
         run: make -j$(nproc)
 
       - name: Upload full images
+        if: steps.check.outputs.changed == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: full-images
