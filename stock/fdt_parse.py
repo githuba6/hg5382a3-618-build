@@ -17,7 +17,7 @@ def parse_fdt(blob):
             node = {'path': ('' if not stack else '/' + '/'.join(stack[1:] + [name])), 'props':{}}
             nodes.append(node); stack.append(name)
         elif tok == END_NODE:
-            stack.pop()
+            if len(stack) > 1: stack.pop()
         elif tok == PROP:
             ln,noff = struct.unpack_from('>II', blob, pos); pos += 8
             data = blob[pos:pos+ln]; pos = ((pos+ln+3)//4)*4
