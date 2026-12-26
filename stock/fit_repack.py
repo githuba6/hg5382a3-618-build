@@ -1,7 +1,7 @@
-import struct,hashlib,sys
+import struct,hashlib,sys,os
 sys.path.insert(0,'/tmp')
 from fdt_parse import parse_fdt
-ORIG='/tmp/hg_bootfs2_full.bin'
+ORIG=os.environ.get('FIT_ORIG','/tmp/hg_bootfs2_full.bin')
 KERNEL_POS=0x319ae8
 def patch_fit(new_kernel, out='/tmp/bootfs2_new.bin', dtb=None):
     orig=open(ORIG,'rb').read()

@@ -1,10 +1,11 @@
-name: HG5382A3 6.18 kernel (fast cached)
+name: HG5382A3 6.18 kernel-first + full packages
 on:
   workflow_dispatch:
 
 env:
   BCM_DIR: /home/runner/bcm
   CCACHE_DIR: /home/runner/.ccache
+  FIT_ORIG: stock/bootfs2_stock.bin
 
 jobs:
   build:
@@ -12,12 +13,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install minimal build deps
+      - name: Install build dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq bison build-essential ccache clang cmake cpio curl \
-            device-tree-compiler flex gawk gettext git libelf-dev libncurses-dev libssl-dev \
-            libz-dev llvm lzma python3 python3-pyelftools quilt unzip xz-utils zlib1g-dev
+          sudo apt-get install -y -qq ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk gettext gcc-multilib \
+            g++-multilib git gnutls-dev gperf haveged help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev \
+            libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
+            libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano \
+            ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
+            python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo uglifyjs \
+            upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd lzma
 
       - name: Restore cache (dl / ccache / staging / build)
         uses: actions/cache@v4
@@ -27,44 +33,57 @@ jobs:
             ${{ env.CCACHE_DIR }}
             ${{ env.BCM_DIR }}/staging_dir
             ${{ env.BCM_DIR }}/build_dir
-          key: bcm685xx-618-kernel-cache-v1
-          restore-keys: bcm685xx-618-kernel-cache-
+          key: bcm685xx-618-hg5382a3-cache-v1
+          restore-keys: bcm685xx-618-hg5382a3-cache-
 
       - name: Clone upstream 6.18 tree (cached)
         run: |
           if [ ! -d "$BCM_DIR/.git" ]; then
             git clone --depth 1 https://github.com/crysister/bcm685xx-immortalwrt.git "$BCM_DIR"
           fi
-          echo "TREE=$BCM_DIR"
 
-      - name: Configure kernel-only
+      - name: Configure
         working-directory: ${{ env.BCM_DIR }}
         run: |
+          cp feeds.conf.default feeds.conf
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
           cp configs/bcm685xx.config .config
           echo "CONFIG_CCACHE=y" >> .config
           echo "CONFIG_KERNEL_LZMA=y" >> .config
+          echo "CONFIG_MTD_UBI_BLOCK=y" >> .config
           make defconfig
-          grep -E 'CONFIG_KERNEL_LZMA|CONFIG_CCACHE|CONFIG_TARGET_ROOTFS_INITRAMFS' .config
 
-      - name: Build toolchain + kernel only
+      - name: Build toolchain + kernel only (fast)
         working-directory: ${{ env.BCM_DIR }}
         run: |
           make -j$(nproc) toolchain/install
           make -j$(nproc) target/linux/compile
 
-      - name: Produce FIT payload Image.lzma (dict 8MB, matches stock FIT)
-        working-directory: ${{ env.BCM_DIR }}
+      - name: Generate bootfs2 FIT immediately
         run: |
-          IMG=$(find build_dir -path '*/linux-6.18*/arch/arm64/boot/Image' -type f | head -1)
+          IMG=$(find "$BCM_DIR/build_dir" -path '*/linux-6.18*/arch/arm64/boot/Image' -type f | head -1)
           echo "Found Image: $IMG"
           test -n "$IMG"
-          xz --format=lzma -6 -c "$IMG" > $GITHUB_WORKSPACE/Image.lzma
-          ls -lh $GITHUB_WORKSPACE/Image.lzma
-          python3 -c "d=open('$GITHUB_WORKSPACE/Image.lzma','rb').read(13); print('LZMA hdr:',d.hex(),'dict=',int.from_bytes(d[1:5],'little'))"
-          find build_dir -path '*/linux-6.18*/arch/arm64/boot/dts/broadcom/bcmbca/*' -name '*.dtb' | head -10
+          xz --format=lzma -6 -c "$IMG" > Image.lzma
+          python3 stock/fit_repack.py Image.lzma bootfs2_new.bin
+          ls -lh Image.lzma bootfs2_new.bin
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload bootfs2 FIT (early, do not wait for full packages)
+        uses: actions/upload-artifact@v4
         with:
-          name: hg5382a3-618-kernel
-          path: Image.lzma
+          name: bootfs2-fit
+          path: bootfs2_new.bin
+          retention-days: 30
+
+      - name: Continue full packages build in background
+        working-directory: ${{ env.BCM_DIR }}
+        run: make -j$(nproc)
+
+      - name: Upload full images
+        uses: actions/upload-artifact@v4
+        with:
+          name: full-images
+          path: |
+            ${{ env.BCM_DIR }}/bin/targets/bcmbca/generic/*
           retention-days: 30
