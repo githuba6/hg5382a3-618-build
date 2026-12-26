@@ -54,6 +54,14 @@ jobs:
           echo "CONFIG_MTD_UBI_BLOCK=y" >> .config
           make defconfig
 
+      - name: Patch PSCI SYSTEM_RESET2 vendor level-3 reset for HG5382A3
+        run: |
+          SRC=$(find "$BCM_DIR/build_dir" -path '*/linux-6.18*/drivers/firmware/arm/psci/psci.c' -type f | head -1)
+          echo "PSCI source: $SRC"
+          test -n "$SRC"
+          python3 stock/patch_psci.py "$SRC"
+          grep -n 'VENDOR_START' "$SRC"
+
       - name: Build toolchain + kernel only (fast)
         working-directory: ${{ env.BCM_DIR }}
         run: |
