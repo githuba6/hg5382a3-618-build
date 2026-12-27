@@ -1,5 +1,5 @@
---- a/drivers/firmware/arm/psci/psci.c
-+++ b/drivers/firmware/arm/psci/psci.c
+--- a/drivers/firmware/psci/psci.c
++++ b/drivers/firmware/psci/psci.c
 @@ -309,17 +309,9 @@
  static int psci_sys_reset(struct notifier_block *nb, unsigned long action,
  			  void *data)
