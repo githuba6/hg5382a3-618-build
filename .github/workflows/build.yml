@@ -104,7 +104,7 @@ jobs:
         if: steps.check.outputs.changed == 'true'
         working-directory: ${{ env.BCM_DIR }}
         run: |
-          cp "$GITHUB_WORKSPACE/stock/998-hg5382a3-eth0-an.patch"              "$GITHUB_WORKSPACE/stock/999-hg5382a3-psci-reset2.patch" target/linux/bcmbca/patches-6.18/
+          cp "$GITHUB_WORKSPACE"/stock/99*-hg5382a3-*.patch target/linux/bcmbca/patches-6.18/
           ls -l target/linux/bcmbca/patches-6.18/99*-hg5382a3-*.patch
           make -j$(nproc) toolchain/install > /tmp/toolchain.log 2>&1 || { tail -80 /tmp/toolchain.log; exit 1; }
           make -j$(nproc) V=s target/linux/compile > /tmp/kernel.log 2>&1 || { tail -120 /tmp/kernel.log; exit 1; }
