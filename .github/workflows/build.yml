@@ -96,17 +96,13 @@ jobs:
           echo "CONFIG_MTD_UBI_BLOCK=y" >> .config
           make defconfig
 
-      - name: Patch kernel (PSCI vendor level-3 reset) + build kernel
+      - name: Apply HG5382A3 kernel patch + build kernel
         if: steps.check.outputs.changed == 'true'
         working-directory: ${{ env.BCM_DIR }}
         run: |
+          cp "$GITHUB_WORKSPACE/stock/999-hg5382a3-psci-reset2.patch" target/linux/bcmbca/patches-6.18/
+          ls -l target/linux/bcmbca/patches-6.18/999-hg5382a3-psci-reset2.patch
           make -j$(nproc) toolchain/install
-          make -j$(nproc) target/linux/prepare
-          SRC=$(find "$BCM_DIR/build_dir" -path '*/linux-6.18*/drivers/firmware/arm/psci/psci.c' -type f | head -1)
-          echo "PSCI source: $SRC"
-          test -n "$SRC"
-          python3 "$GITHUB_WORKSPACE/stock/patch_psci.py" "$SRC"
-          grep -n 'VENDOR_START' "$SRC"
           make -j$(nproc) target/linux/compile
 
       - name: Build flash-ready bootfs2 FIT (all HG5382A3 DTB patches applied)
