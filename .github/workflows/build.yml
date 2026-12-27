@@ -98,8 +98,9 @@ jobs:
           echo "CONFIG_CCACHE=y" >> .config
           echo "CONFIG_KERNEL_LZMA=y" >> .config
           echo "CONFIG_MTD_UBI_BLOCK=y" >> .config
-          echo "CONFIG_REALTEK_PHY=y" >> .config
           make defconfig
+          echo "CONFIG_REALTEK_PHY=y" >> target/linux/bcmbca/config-6.18
+          find "$BCM_DIR/build_dir" -path '*/linux-6.18*/.config' -delete
 
       - name: Apply HG5382A3 kernel patch + build kernel
         if: steps.check.outputs.changed == 'true'
