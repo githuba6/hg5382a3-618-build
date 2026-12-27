@@ -135,6 +135,7 @@ jobs:
           retention-days: 90
 
       - name: Publish flash-ready FIT to Release + record upstream SHA
+        id: publish
         if: steps.check.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -144,6 +145,7 @@ jobs:
           gh release create "$TAG" bootfs2_618_hg.bin \
             --title "HG5382A3 6.18 flash-ready bootfs2" \
             --notes "Upstream crysister/bcm685xx-immortalwrt @ $SHA ; FIT includes all HG5382A3 DTB + PSCI level-3 reset patches. Flash directly with U-Boot ubi write 0x10000000 bootfs2 <size>."
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "$SHA" > stock/last_upstream_sha
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -163,3 +165,26 @@ jobs:
           path: |
             ${{ env.BCM_DIR }}/bin/targets/bcmbca/generic/*
           retention-days: 30
+
+      - name: Publish rootfs to Release
+        if: steps.check.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ITB=$(find "$BCM_DIR/bin/targets/bcmbca/generic" -name '*-squashfs-sysupgrade.itb' -type f | head -1)
+          echo "Found sysupgrade ITB: $ITB"
+          test -n "$ITB"
+          python3 - "$ITB" rootfs2_618_hg.squashfs <<'PY'
+          import sys, struct
+          sys.path.insert(0, 'stock')
+          from fdt_parse import parse_fdt
+          blob = open(sys.argv[1], 'rb').read()
+          nodes, hdr = parse_fdt(blob)
+          props = {n['path']: n['props'] for n in nodes}
+          p = struct.unpack('>I', props['/images/rootfs-1']['data-position'])[0]
+          s = struct.unpack('>I', props['/images/rootfs-1']['data-size'])[0]
+          open(sys.argv[2], 'wb').write(blob[p:p+s])
+          print('Extracted rootfs squashfs:', s, 'bytes')
+          PY
+          gh release upload "${{ steps.publish.outputs.tag }}" rootfs2_618_hg.squashfs --clobber
+          ls -lh rootfs2_618_hg.squashfs
