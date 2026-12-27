@@ -83,6 +83,9 @@ jobs:
             git -C "$BCM_DIR" reset --hard HEAD
           fi
           echo "Upstream HEAD: $(git -C "$BCM_DIR" rev-parse HEAD)"
+          # Fresh checkout gives source files newer mtimes than restored cache stamps;
+          # re-date stamps so ccache/build caches are actually reused.
+          find "$BCM_DIR/build_dir" "$BCM_DIR/staging_dir" -type f -name '.*stamp*' -exec touch -c {} + 2>/dev/null || true
 
       - name: Configure
         if: steps.check.outputs.changed == 'true'
@@ -103,8 +106,9 @@ jobs:
         run: |
           cp "$GITHUB_WORKSPACE/stock/999-hg5382a3-psci-reset2.patch" target/linux/bcmbca/patches-6.18/
           ls -l target/linux/bcmbca/patches-6.18/999-hg5382a3-psci-reset2.patch
-          make -j$(nproc) toolchain/install
-          make -j$(nproc) target/linux/compile
+          make -j$(nproc) toolchain/install > /tmp/toolchain.log 2>&1 || { tail -80 /tmp/toolchain.log; exit 1; }
+          make -j$(nproc) V=s target/linux/compile > /tmp/kernel.log 2>&1 || { tail -120 /tmp/kernel.log; exit 1; }
+          tail -25 /tmp/kernel.log
 
       - name: Build flash-ready bootfs2 FIT (all HG5382A3 DTB patches applied)
         if: steps.check.outputs.changed == 'true'
