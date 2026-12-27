@@ -1,6 +1,24 @@
 --- a/drivers/firmware/psci/psci.c
 +++ b/drivers/firmware/psci/psci.c
-@@ -309,17 +309,9 @@
+@@ -306,20 +306,27 @@
+ 	return 0;
+ }
+ 
++/* HG5382A3: device_shutdown() breaks ATF level-3 reset; reset before it runs */
++static int psci_early_vendor_reset(struct notifier_block *nb,
++				   unsigned long action, void *data)
++{
++	if (action == SYS_RESTART)
++		invoke_psci_fn(PSCI_FN_NATIVE(1_1, SYSTEM_RESET2),
++			       PSCI_1_1_RESET_TYPE_VENDOR_START | 3U, 0, 0);
++	return NOTIFY_DONE;
++}
++
++static struct notifier_block psci_early_vendor_reset_nb = {
++	.notifier_call = psci_early_vendor_reset,
++	.priority = 1000,
++};
++
  static int psci_sys_reset(struct notifier_block *nb, unsigned long action,
  			  void *data)
  {
@@ -21,3 +39,11 @@
  
  	return NOTIFY_DONE;
  }
+@@ -669,6 +676,7 @@
+ 		.migrate_info_type = psci_migrate_info_type,
+ 	};
+ 
++	register_reboot_notifier(&psci_early_vendor_reset_nb);
+ 	register_restart_handler(&psci_sys_reset_nb);
+ 
+ 	pm_power_off = psci_sys_poweroff;
