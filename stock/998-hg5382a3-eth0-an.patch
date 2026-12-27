@@ -1,5 +1,14 @@
 --- a/drivers/net/ethernet/broadcom/bcm6856_xrdp/bcm6856_xrdp_main.c
 +++ b/drivers/net/ethernet/broadcom/bcm6856_xrdp/bcm6856_xrdp_main.c
+@@ -754,7 +754,7 @@
+ 			port->speed = phydev->speed;
+ 			port->duplex = phydev->duplex;
+ 
+-			if (port->is_2p5g &&
++			if ((port->is_2p5g || port->port_id == BCM6856_PORT_WAN_2P5G) &&
+ 			    (priv->last_sgmii_speed != phydev->speed ||
+ 			     !priv->sgmii_pll_locked))
+ 				bcm6856_sgmii_set_speed(priv, phydev->speed);
 @@ -3304,9 +3304,10 @@
  			def.label = label;
  			of_property_read_u32(child, "brcm,mac-increment",
