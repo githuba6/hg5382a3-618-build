@@ -1,0 +1,23 @@
+--- a/drivers/net/ethernet/broadcom/bcm6856_xrdp/bcm6856_serdes.c
++++ b/drivers/net/ethernet/broadcom/bcm6856_xrdp/bcm6856_serdes.c
+@@ -545,6 +545,20 @@
+ 	msleep(20);
+ 	ret = bcm6856_sgmii_wait_pll_lock(priv);
+ 	priv->last_sgmii_speed = speed;
++	/* HG5382A3: YT8821C SGMII link may not establish with forced BMCR;
++	 * enable SGMII auto-negotiation and retry until XGXS link bit sets. */
++	if (!ret) {
++		int retry, xgxs;
++		for (retry = 0; retry < 8; retry++) {
++			xgxs = bcm6856_sgmii_read(priv, 0x8122U);
++			if (xgxs >= 0 && (xgxs & 0x0100))
++				break;
++			bcm6856_mdio5_write_c22(&priv->mdio,
++						BCM6856_SGMII_MDIO_ADDR,
++						SGMII_REG_BMCR, bmcr | 0x1200U);
++			msleep(50);
++		}
++	}
+ 
+ out:
+ 	mutex_unlock(&priv->sgmii_lock);
