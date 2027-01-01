@@ -1,4 +1,4 @@
-name: HG5382A3 6.18 auto build (upstream-triggered, flash-ready FIT)
+name: HG5382A3 6.18 auto build + MaoFan theme (slot-2 flash-ready FIT)
 on:
   schedule:
     - cron: '0 */6 * * *'
@@ -15,6 +15,8 @@ env:
   CCACHE_DIR: /home/runner/.ccache
   FIT_ORIG: stock/bootfs2_stock.bin
   UPSTREAM_REPO: https://github.com/crysister/bcm685xx-immortalwrt.git
+  MAOFAN_REPO: https://github.com/huladabang/luci-theme-maofan.git
+  MAOFAN_SHA: 81dc08a8549209b0333bfa420e911fee662fccf5
   PYTHONPATH: stock
 
 jobs:
@@ -87,6 +89,29 @@ jobs:
           # re-date stamps so ccache/build caches are actually reused.
           find "$BCM_DIR/build_dir" "$BCM_DIR/staging_dir" -type f -name '.*stamp*' -exec touch -c {} + 2>/dev/null || true
 
+      - name: Stage MaoFan theme packages and default-theme script
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          rm -rf /tmp/luci-theme-maofan
+          git clone --filter=blob:none --no-checkout "$MAOFAN_REPO" /tmp/luci-theme-maofan
+          git -C /tmp/luci-theme-maofan fetch --depth 1 origin "$MAOFAN_SHA"
+          git -C /tmp/luci-theme-maofan checkout --detach FETCH_HEAD
+          mkdir -p "$BCM_DIR/package/maofan"
+          for pkg in luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
+            rm -rf "$BCM_DIR/package/maofan/$pkg"
+            cp -a "/tmp/luci-theme-maofan/packages/$pkg" "$BCM_DIR/package/maofan/"
+          done
+          mkdir -p "$BCM_DIR/files/etc/uci-defaults"
+          cat > "$BCM_DIR/files/etc/uci-defaults/99-maofan-default" <<'EOF'
+          #!/bin/sh
+          uci -q set luci.themes.Maofan='/luci-static/maofan'
+          uci -q set luci.main.mediaurlbase='/luci-static/maofan'
+          uci commit luci
+          exit 0
+          EOF
+          chmod 0755 "$BCM_DIR/files/etc/uci-defaults/99-maofan-default"
+          find "$BCM_DIR/package/maofan" -maxdepth 2 -name Makefile -print
+
       - name: Configure
         if: steps.check.outputs.changed == 'true'
         working-directory: ${{ env.BCM_DIR }}
@@ -98,7 +123,15 @@ jobs:
           echo "CONFIG_CCACHE=y" >> .config
           echo "CONFIG_KERNEL_LZMA=y" >> .config
           echo "CONFIG_MTD_UBI_BLOCK=y" >> .config
+          for pkg in maofan-data maofan-stun luci-app-maofan luci-theme-maofan nlbwmon; do
+            echo "CONFIG_PACKAGE_${pkg}=y" >> .config
+          done
           make defconfig
+          grep -q '^CONFIG_PACKAGE_luci-theme-maofan=y' .config
+          grep -q '^CONFIG_PACKAGE_luci-app-maofan=y' .config
+          grep -q '^CONFIG_PACKAGE_maofan-data=y' .config
+          grep -q '^CONFIG_PACKAGE_maofan-stun=y' .config
+          grep -q '^CONFIG_PACKAGE_nlbwmon=y' .config
           echo "CONFIG_REALTEK_PHY=y" >> target/linux/bcmbca/config-6.18
           find "$BCM_DIR/build_dir" -path '*/linux-6.18*/.config' -delete
 
@@ -143,10 +176,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           SHA="${{ steps.check.outputs.sha }}"
-          TAG="hg5382a3-618-$(date -u +%Y%m%d-%H%M)"
+          TAG="hg5382a3-618-maofan-$(date -u +%Y%m%d-%H%M)"
           gh release create "$TAG" bootfs2_618_hg.bin \
-            --title "HG5382A3 6.18 flash-ready bootfs2" \
-            --notes "Upstream crysister/bcm685xx-immortalwrt @ $SHA ; FIT includes all HG5382A3 DTB + PSCI level-3 reset patches. Flash directly with U-Boot ubi write 0x10000000 bootfs2 <size>."
+            --title "HG5382A3 6.18 + MaoFan theme (slot 2)" \
+            --notes "Upstream crysister/bcm685xx-immortalwrt @ $SHA ; MaoFan theme @ $MAOFAN_SHA ; FIT includes all HG5382A3 DTB + PSCI level-3 reset patches. Flash directly with U-Boot ubi write 0x10000000 bootfs2 <size>."
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "$SHA" > stock/last_upstream_sha
           git config user.name 'github-actions[bot]'
