@@ -156,11 +156,19 @@ jobs:
           test -s output/fiberhome-hg5382a3/u-boot.bin
           mkdir -p "$GITHUB_WORKSPACE/uboot-artifact"
           cp output/fiberhome-hg5382a3/u-boot.bin "$GITHUB_WORKSPACE/uboot-artifact/hg5382a3-u-boot.bin"
-          cp output/fiberhome-hg5382a3/u-boot.dtb "$GITHUB_WORKSPACE/uboot-artifact/hg5382a3-u-boot.dtb"
+          if [ -f output/fiberhome-hg5382a3/u-boot.dtb ]; then
+            cp output/fiberhome-hg5382a3/u-boot.dtb "$GITHUB_WORKSPACE/uboot-artifact/hg5382a3-u-boot.dtb"
+          else
+            echo "u-boot.bin is self-contained (OF_EMBED); no separate u-boot.dtb was emitted."
+          fi
           cd "$GITHUB_WORKSPACE/uboot-artifact"
           file hg5382a3-u-boot.bin
           ls -lh
-          sha256sum hg5382a3-u-boot.bin hg5382a3-u-boot.dtb > SHA256SUMS-uboot.txt
+          if [ -f hg5382a3-u-boot.dtb ]; then
+            sha256sum hg5382a3-u-boot.bin hg5382a3-u-boot.dtb > SHA256SUMS-uboot.txt
+          else
+            sha256sum hg5382a3-u-boot.bin > SHA256SUMS-uboot.txt
+          fi
           cat SHA256SUMS-uboot.txt
 
       - name: Upload U-Boot artifact
@@ -193,10 +201,12 @@ jobs:
           git clone "$FACTORY_REPO" /home/runner/factory
           git -C /home/runner/factory checkout --detach "$FACTORY_SHA"
           test "$(git -C /home/runner/factory rev-parse HEAD)" = "$FACTORY_SHA"
-          cargo build --manifest-path /home/runner/mig/Cargo.toml \
-            --release --locked --target aarch64-unknown-linux-musl
-          cargo build --manifest-path /home/runner/factory/Cargo.toml \
-            --release --locked --target aarch64-unknown-linux-musl
+          # Cargo only discovers .cargo/config.toml from the current directory.
+          # Build from each repository root so its rust-lld linker config is used.
+          (cd /home/runner/mig && pwd && ls -l .cargo/config.toml && \
+            cargo build --release --locked --target aarch64-unknown-linux-musl)
+          (cd /home/runner/factory && pwd && ls -l .cargo/config.toml && \
+            cargo build --release --locked --target aarch64-unknown-linux-musl)
           mkdir -p "$GITHUB_WORKSPACE/tools-artifact"
           cp /home/runner/mig/target/aarch64-unknown-linux-musl/release/bcm685xx-migration-tools \
             "$GITHUB_WORKSPACE/tools-artifact/bcm685xx-migration-tools-aarch64"
