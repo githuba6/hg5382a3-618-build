@@ -1,225 +1,317 @@
-name: HG5382A3 6.18 auto build + MaoFan theme (slot-2 flash-ready FIT)
+name: HG5382A3 official 6.18 + MaoFan (unified layout)
+
 on:
-  schedule:
-    - cron: '0 */6 * * *'
   workflow_dispatch:
-    inputs:
-      force:
-        description: 'Force rebuild even if upstream commit unchanged'
-        type: boolean
-        default: true
+
 permissions:
   contents: write
+
 env:
-  BCM_DIR: /home/runner/bcm
-  CCACHE_DIR: /home/runner/.ccache
-  FIT_ORIG: stock/bootfs2_stock.bin
-  UPSTREAM_REPO: https://github.com/crysister/bcm685xx-immortalwrt.git
+  IWRT_REPO: https://github.com/crysister/bcm685xx-immortalwrt.git
+  IWRT_SHA: 5713092dfaddb4d846e81953cef1e2cbc6f3c96c
+  UBOOT_REPO: https://github.com/crysister/bcm685xx-uboot.git
+  UBOOT_SHA: 7d06bc4acc59b6a00bba7957705abcc99125ecd2
+  MIG_REPO: https://github.com/crysister/bcm685xx-migration-tools.git
+  MIG_SHA: 7d4fcc6993ec9c2e7405db116d89864d46625fcf
+  FACTORY_REPO: https://github.com/crysister/bcm685xx-factory.git
+  FACTORY_SHA: c358e01265cdd15a2e23f2a02d8e94887a085b40
   MAOFAN_REPO: https://github.com/huladabang/luci-theme-maofan.git
   MAOFAN_SHA: 81dc08a8549209b0333bfa420e911fee662fccf5
-  PYTHONPATH: stock
 
 jobs:
-  build:
+  firmware:
     runs-on: ubuntu-22.04
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install build dependencies
-        timeout-minutes: 15
+      - name: Install firmware build dependencies
+        timeout-minutes: 30
         run: |
-          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 install -y -qq ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=5 update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=5 install -y -qq ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
             bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk gettext gcc-multilib \
             g++-multilib git gnutls-dev gperf haveged help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev \
             libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
             libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano \
             ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
-            python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo uglifyjs \
-            upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd lzma
+            python3-pyelftools python3-setuptools qemu-utils re2c rsync scons squashfs-tools subversion swig \
+            texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd lzma
 
-      - name: Restore cache (dl / ccache / staging / build)
+      - name: Restore ccache and downloads
         uses: actions/cache@v4
         with:
           path: |
-            ${{ env.BCM_DIR }}/dl
-            ${{ env.CCACHE_DIR }}
-            ${{ env.BCM_DIR }}/staging_dir
-            ${{ env.BCM_DIR }}/build_dir
-          key: bcm685xx-618-hg5382a3-cache-v1
-          restore-keys: bcm685xx-618-hg5382a3-cache-
+            /home/runner/.ccache
+            /home/runner/bcm/dl
+          key: hg5382a3-official-maofan-v1
+          restore-keys: hg5382a3-official-maofan-
 
-      - name: Check upstream HEAD commit
-        id: check
+      - name: Clone pinned official tree and stage MaoFan
         run: |
-          SHA=$(git ls-remote "$UPSTREAM_REPO" HEAD | awk '{print $1}')
-          LAST=$(cat stock/last_upstream_sha 2>/dev/null || true)
-          echo "upstream=$SHA last=$LAST"
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          if [ "$SHA" = "$LAST" ] && [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Skip (upstream unchanged)
-        if: steps.check.outputs.changed == 'false'
-        run: echo "Upstream ${{ steps.check.outputs.sha }} unchanged, nothing to build."
-
-      - name: Clone / update upstream at exact SHA
-        if: steps.check.outputs.changed == 'true'
-        run: |
-          SHA="${{ steps.check.outputs.sha }}"
-          if [ -d "$BCM_DIR/.git" ]; then
-            git -C "$BCM_DIR" fetch --depth 1 origin "$SHA"
-            git -C "$BCM_DIR" checkout --detach FETCH_HEAD
-            git -C "$BCM_DIR" reset --hard FETCH_HEAD
-          else
-            TMP=$(mktemp -d)
-            git clone --depth 1 "$UPSTREAM_REPO" "$TMP/bcm"
-            git -C "$TMP/bcm" fetch --depth 1 origin "$SHA"
-            git -C "$TMP/bcm" checkout --detach FETCH_HEAD
-            mkdir -p "$BCM_DIR"
-            cp -a "$TMP/bcm/.git" "$BCM_DIR/"
-            rm -rf "$TMP"
-            git -C "$BCM_DIR" reset --hard HEAD
-          fi
-          echo "Upstream HEAD: $(git -C "$BCM_DIR" rev-parse HEAD)"
-          # Fresh checkout gives source files newer mtimes than restored cache stamps;
-          # re-date stamps so ccache/build caches are actually reused.
-          find "$BCM_DIR/build_dir" "$BCM_DIR/staging_dir" -type f -name '.*stamp*' -exec touch -c {} + 2>/dev/null || true
-
-      - name: Stage MaoFan theme packages and default-theme script
-        if: steps.check.outputs.changed == 'true'
-        run: |
+          rm -rf /home/runner/bcm
+          git clone --filter=blob:none "$IWRT_REPO" /home/runner/bcm
+          git -C /home/runner/bcm checkout --detach "$IWRT_SHA"
+          test "$(git -C /home/runner/bcm rev-parse HEAD)" = "$IWRT_SHA"
           rm -rf /tmp/luci-theme-maofan
           git clone --filter=blob:none --no-checkout "$MAOFAN_REPO" /tmp/luci-theme-maofan
           git -C /tmp/luci-theme-maofan fetch --depth 1 origin "$MAOFAN_SHA"
           git -C /tmp/luci-theme-maofan checkout --detach FETCH_HEAD
-          mkdir -p "$BCM_DIR/package/maofan"
+          test "$(git -C /tmp/luci-theme-maofan rev-parse HEAD)" = "$MAOFAN_SHA"
+          mkdir -p /home/runner/bcm/package/maofan
           for pkg in luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
-            rm -rf "$BCM_DIR/package/maofan/$pkg"
-            cp -a "/tmp/luci-theme-maofan/packages/$pkg" "$BCM_DIR/package/maofan/"
+            rm -rf "/home/runner/bcm/package/maofan/$pkg"
+            cp -a "/tmp/luci-theme-maofan/packages/$pkg" /home/runner/bcm/package/maofan/
           done
-          mkdir -p "$BCM_DIR/files/etc/uci-defaults"
-          cat > "$BCM_DIR/files/etc/uci-defaults/99-maofan-default" <<'EOF'
+          mkdir -p /home/runner/bcm/files/etc/uci-defaults
+          cat > /home/runner/bcm/files/etc/uci-defaults/99-maofan-default <<'EOF'
           #!/bin/sh
           uci -q set luci.themes.Maofan='/luci-static/maofan'
           uci -q set luci.main.mediaurlbase='/luci-static/maofan'
           uci commit luci
           exit 0
           EOF
-          chmod 0755 "$BCM_DIR/files/etc/uci-defaults/99-maofan-default"
-          find "$BCM_DIR/package/maofan" -maxdepth 2 -name Makefile -print
+          chmod 0755 /home/runner/bcm/files/etc/uci-defaults/99-maofan-default
+          echo "Official ImmortalWrt: $(git -C /home/runner/bcm rev-parse HEAD)"
+          echo "MaoFan: $(git -C /tmp/luci-theme-maofan rev-parse HEAD)"
+          find /home/runner/bcm/package/maofan -maxdepth 2 -name Makefile -print
 
-      - name: Configure
-        if: steps.check.outputs.changed == 'true'
-        working-directory: ${{ env.BCM_DIR }}
+      - name: Configure official HG5382A3 target with MaoFan
+        working-directory: /home/runner/bcm
         run: |
           cp feeds.conf.default feeds.conf
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-          cp configs/bcm685xx.config .config
+          cp configs/fiberhome-hg5382a3.config .config
           echo "CONFIG_CCACHE=y" >> .config
-          echo "CONFIG_KERNEL_LZMA=y" >> .config
-          echo "CONFIG_MTD_UBI_BLOCK=y" >> .config
           for pkg in maofan-data maofan-stun luci-app-maofan luci-theme-maofan nlbwmon; do
             echo "CONFIG_PACKAGE_${pkg}=y" >> .config
           done
           make defconfig
-          grep -q '^CONFIG_PACKAGE_luci-theme-maofan=y' .config
-          grep -q '^CONFIG_PACKAGE_luci-app-maofan=y' .config
-          grep -q '^CONFIG_PACKAGE_maofan-data=y' .config
-          grep -q '^CONFIG_PACKAGE_maofan-stun=y' .config
-          grep -q '^CONFIG_PACKAGE_nlbwmon=y' .config
-          echo "CONFIG_REALTEK_PHY=y" >> target/linux/bcmbca/config-6.18
-          find "$BCM_DIR/build_dir" -path '*/linux-6.18*/.config' -delete 2>/dev/null || true
+          grep -q '^CONFIG_TARGET_bcmbca=y$' .config
+          grep -q '^CONFIG_TARGET_bcmbca_generic=y$' .config
+          grep -q '^CONFIG_TARGET_bcmbca_generic_DEVICE_fiberhome_hg5382a3=y$' .config
+          for pkg in maofan-data maofan-stun luci-app-maofan luci-theme-maofan nlbwmon \
+                     kmod-bcm6856-pon bcm6856-pon luci-app-bcm6856-pon; do
+            grep -q "^CONFIG_PACKAGE_${pkg}=y$" .config || {
+              echo "::error::required package was not selected: $pkg"
+              exit 1
+            }
+          done
+          echo "Official target and required PON/MaoFan packages verified."
+          grep -E '^CONFIG_TARGET_bcmbca_generic_DEVICE_fiberhome_hg5382a3=|^CONFIG_PACKAGE_(luci-theme-maofan|luci-app-maofan|maofan-data|maofan-stun|nlbwmon|kmod-bcm6856-pon|luci-app-bcm6856-pon)=' .config
 
-      - name: Apply HG5382A3 kernel patch + build kernel
-        if: steps.check.outputs.changed == 'true'
-        working-directory: ${{ env.BCM_DIR }}
+      - name: Compile official ImmortalWrt firmware
+        working-directory: /home/runner/bcm
+        timeout-minutes: 330
         run: |
-          cp "$GITHUB_WORKSPACE"/stock/99*-hg5382a3-*.patch target/linux/bcmbca/patches-6.18/
-          ls -l target/linux/bcmbca/patches-6.18/99*-hg5382a3-*.patch
-          make -j$(nproc) toolchain/install > /tmp/toolchain.log 2>&1 || { tail -80 /tmp/toolchain.log; exit 1; }
-          make -j$(nproc) V=s target/linux/compile > /tmp/kernel.log 2>&1 || { tail -120 /tmp/kernel.log; exit 1; }
-          tail -25 /tmp/kernel.log
+          make -j"$(nproc)" > /tmp/firmware-build.log 2>&1 || {
+            echo "::error::firmware build failed"
+            tail -n 300 /tmp/firmware-build.log
+            exit 1
+          }
+          tail -n 40 /tmp/firmware-build.log
 
-      - name: Build flash-ready bootfs2 FIT (all HG5382A3 DTB patches applied)
-        if: steps.check.outputs.changed == 'true'
+      - name: Stage sysupgrade and recovery images
+        working-directory: /home/runner/bcm
         run: |
-          IMG=$(find "$BCM_DIR/build_dir" -path '*/linux-6.18*/arch/arm64/boot/Image' -type f | head -1)
-          echo "Found Image: $IMG"
-          test -n "$IMG"
-          xz --format=lzma -6 -c "$IMG" > Image.lzma
-          cp stock/fit_fdt_968560REF.bin dtb0.dtb
-          python3 stock/dtb_patch2.py dtb0.dtb dtb1.dtb
-          python3 stock/dtb_patch3.py dtb1.dtb dtb2.dtb
-          python3 stock/dtb_patch4.py dtb2.dtb dtb3.dtb
-          python3 stock/dtb_patch5.py dtb3.dtb dtb4.dtb
-          FIT_DTB=dtb4.dtb python3 stock/fit_repack.py Image.lzma bootfs2_618_hg.bin
-          echo "CRC32: $(python3 -c 'import zlib;print(hex(zlib.crc32(open("bootfs2_618_hg.bin","rb").read())))')"
-          ls -lh bootfs2_618_hg.bin
+          ls -lh bin/targets/bcmbca/generic/
+          mkdir -p "$GITHUB_WORKSPACE/firmware-artifact"
+          cp bin/targets/bcmbca/generic/*fiberhome_hg5382a3*squashfs-sysupgrade.itb "$GITHUB_WORKSPACE/firmware-artifact/"
+          cp bin/targets/bcmbca/generic/*fiberhome_hg5382a3*initramfs-recovery.itb "$GITHUB_WORKSPACE/firmware-artifact/"
+          ls -lh "$GITHUB_WORKSPACE/firmware-artifact"
+          cd "$GITHUB_WORKSPACE/firmware-artifact"
+          test -s ./*squashfs-sysupgrade.itb
+          test -s ./*initramfs-recovery.itb
+          sha256sum ./* > SHA256SUMS-firmware.txt
+          cat SHA256SUMS-firmware.txt
 
-      - name: Upload flash-ready FIT artifact
-        if: steps.check.outputs.changed == 'true'
+      - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
-          name: bootfs2-fit
-          path: bootfs2_618_hg.bin
-          retention-days: 90
-
-      - name: Publish flash-ready FIT to Release + record upstream SHA
-        id: publish
-        if: steps.check.outputs.changed == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          SHA="${{ steps.check.outputs.sha }}"
-          TAG="hg5382a3-618-maofan-$(date -u +%Y%m%d-%H%M)"
-          gh release create "$TAG" bootfs2_618_hg.bin \
-            --title "HG5382A3 6.18 + MaoFan theme (slot 2)" \
-            --notes "Upstream crysister/bcm685xx-immortalwrt @ $SHA ; MaoFan theme @ $MAOFAN_SHA ; FIT includes all HG5382A3 DTB + PSCI level-3 reset patches. Flash directly with U-Boot ubi write 0x10000000 bootfs2 <size>."
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "$SHA" > stock/last_upstream_sha
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add stock/last_upstream_sha
-          git diff --cached --quiet || { git commit -m "Record upstream $SHA"; git push; }
-
-      - name: Continue full packages build (optional, for rootfs)
-        if: steps.check.outputs.changed == 'true'
-        working-directory: ${{ env.BCM_DIR }}
-        run: make -j$(nproc)
-
-      - name: Upload full images
-        if: steps.check.outputs.changed == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: full-images
-          path: |
-            ${{ env.BCM_DIR }}/bin/targets/bcmbca/generic/*
+          name: firmware
+          path: firmware-artifact/*
           retention-days: 30
 
-      - name: Publish rootfs to Release
-        if: steps.check.outputs.changed == 'true'
+  uboot:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install U-Boot cross compiler
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            build-essential gcc-aarch64-linux-gnu bison flex libssl-dev swig \
+            python3-dev python3-setuptools
+
+      - name: Build HG5382A3 custom U-Boot
+        run: |
+          git clone "$UBOOT_REPO" /home/runner/uboot
+          git -C /home/runner/uboot checkout --detach "$UBOOT_SHA"
+          test "$(git -C /home/runner/uboot rev-parse HEAD)" = "$UBOOT_SHA"
+          cd /home/runner/uboot
+          CROSS_COMPILE=aarch64-linux-gnu- ./scripts/build-bcm685xx.sh fiberhome-hg5382a3
+          test -s output/fiberhome-hg5382a3/u-boot.bin
+          mkdir -p "$GITHUB_WORKSPACE/uboot-artifact"
+          cp output/fiberhome-hg5382a3/u-boot.bin "$GITHUB_WORKSPACE/uboot-artifact/hg5382a3-u-boot.bin"
+          cp output/fiberhome-hg5382a3/u-boot.dtb "$GITHUB_WORKSPACE/uboot-artifact/hg5382a3-u-boot.dtb"
+          cd "$GITHUB_WORKSPACE/uboot-artifact"
+          file hg5382a3-u-boot.bin
+          ls -lh
+          sha256sum hg5382a3-u-boot.bin hg5382a3-u-boot.dtb > SHA256SUMS-uboot.txt
+          cat SHA256SUMS-uboot.txt
+
+      - name: Upload U-Boot artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: uboot
+          path: uboot-artifact/*
+          retention-days: 30
+
+  tools-linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+
+      - name: Install linker support
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq musl-tools
+
+      - name: Build aarch64 migration and factory tools
+        run: |
+          git clone "$MIG_REPO" /home/runner/mig
+          git -C /home/runner/mig checkout --detach "$MIG_SHA"
+          test "$(git -C /home/runner/mig rev-parse HEAD)" = "$MIG_SHA"
+          git clone "$FACTORY_REPO" /home/runner/factory
+          git -C /home/runner/factory checkout --detach "$FACTORY_SHA"
+          test "$(git -C /home/runner/factory rev-parse HEAD)" = "$FACTORY_SHA"
+          cargo build --manifest-path /home/runner/mig/Cargo.toml \
+            --release --locked --target aarch64-unknown-linux-musl
+          cargo build --manifest-path /home/runner/factory/Cargo.toml \
+            --release --locked --target aarch64-unknown-linux-musl
+          mkdir -p "$GITHUB_WORKSPACE/tools-artifact"
+          cp /home/runner/mig/target/aarch64-unknown-linux-musl/release/bcm685xx-migration-tools \
+            "$GITHUB_WORKSPACE/tools-artifact/bcm685xx-migration-tools-aarch64"
+          cp /home/runner/factory/target/aarch64-unknown-linux-musl/release/bcm685xx-factory \
+            "$GITHUB_WORKSPACE/tools-artifact/bcm685xx-factory-aarch64"
+          cd "$GITHUB_WORKSPACE/tools-artifact"
+          chmod 0755 bcm685xx-migration-tools-aarch64 bcm685xx-factory-aarch64
+          file bcm685xx-migration-tools-aarch64 bcm685xx-factory-aarch64
+          ls -lh
+          sha256sum bcm685xx-migration-tools-aarch64 bcm685xx-factory-aarch64 > SHA256SUMS-tools.txt
+          cat SHA256SUMS-tools.txt
+
+      - name: Upload aarch64 tools artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tools-linux
+          path: tools-artifact/*
+          retention-days: 30
+
+  factory-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Windows factory.bin generator
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf /c/bcm-factory
+          git clone "$FACTORY_REPO" /c/bcm-factory
+          git -C /c/bcm-factory checkout --detach "$FACTORY_SHA"
+          test "$(git -C /c/bcm-factory rev-parse HEAD)" = "$FACTORY_SHA"
+          cd /c/bcm-factory
+          cargo build --release --locked
+          mkdir -p artifact
+          cp target/release/bcm685xx-factory.exe artifact/bcm685xx-factory-windows-x64.exe
+          cd artifact
+          sha256sum bcm685xx-factory-windows-x64.exe > SHA256SUMS-windows.txt
+          ls -lh
+          cat SHA256SUMS-windows.txt
+
+      - name: Upload Windows factory tool
+        uses: actions/upload-artifact@v4
+        with:
+          name: factory-windows
+          path: C:\bcm-factory\artifact\*
+          retention-days: 30
+
+  publish-tools:
+    needs: [uboot, tools-linux, factory-windows]
+    runs-on: ubuntu-22.04
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - name: Download prerequisite artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish prerequisites release
+        id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          ITB=$(find "$BCM_DIR/bin/targets/bcmbca/generic" -name '*-squashfs-sysupgrade.itb' -type f | head -1)
-          echo "Found sysupgrade ITB: $ITB"
-          test -n "$ITB"
-          python3 - "$ITB" rootfs2_618_hg.squashfs <<'PY'
-          import sys, struct
-          sys.path.insert(0, 'stock')
-          from fdt_parse import parse_fdt
-          blob = open(sys.argv[1], 'rb').read()
-          nodes, hdr = parse_fdt(blob)
-          props = {n['path']: n['props'] for n in nodes}
-          p = struct.unpack('>I', props['/images/rootfs-1']['data-position'])[0]
-          s = struct.unpack('>I', props['/images/rootfs-1']['data-size'])[0]
-          open(sys.argv[2], 'wb').write(blob[p:p+s])
-          print('Extracted rootfs squashfs:', s, 'bytes')
-          PY
-          gh release upload "${{ steps.publish.outputs.tag }}" rootfs2_618_hg.squashfs --clobber
-          ls -lh rootfs2_618_hg.squashfs
+          set -euo pipefail
+          test -s dist/hg5382a3-u-boot.bin
+          test -s dist/bcm685xx-migration-tools-aarch64
+          test -s dist/bcm685xx-factory-windows-x64.exe
+          TAG="hg5382a3-official-maofan-$(date -u +%Y%m%d-%H%M)"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          cat > dist/BUILD-INFO.txt <<EOF
+          Board: FiberHome HG5382A3 (BCM68560_B1, 968560REF)
+          Layout: official unified 253 MiB image UBI + U-Boot 2026.07
+          ImmortalWrt upstream: https://github.com/crysister/bcm685xx-immortalwrt @ ${IWRT_SHA}
+          U-Boot upstream: https://github.com/crysister/bcm685xx-uboot @ ${UBOOT_SHA}
+          Migration tools upstream: https://github.com/crysister/bcm685xx-migration-tools @ ${MIG_SHA}
+          Factory tool upstream: https://github.com/crysister/bcm685xx-factory @ ${FACTORY_SHA}
+          MaoFan theme: https://github.com/huladabang/luci-theme-maofan @ ${MAOFAN_SHA}
+          Firmware target: bcmbca/generic, device fiberhome_hg5382a3
+          Status: prerequisites ready; sysupgrade/recovery firmware will be attached by publish-firmware.
+          EOF
+          (cd dist && find . -maxdepth 1 -type f ! -name SHA256SUMS-all.txt -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS-all.txt)
+          ls -lh dist
+          gh release create "$TAG" dist/* \
+            --title "HG5382A3 official 6.18 + MaoFan" \
+            --notes "U-Boot, migration tools and the factory.bin generator are ready. The HG5382A3 + MaoFan sysupgrade firmware is still compiling and will be attached to this release when the firmware job finishes."
+
+  publish-firmware:
+    needs: [firmware, publish-tools]
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download firmware artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: firmware
+          path: firmware-dist
+
+      - name: Attach firmware to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.publish-tools.outputs.tag }}
+        run: |
+          set -euo pipefail
+          test -n "$TAG"
+          ls -lh firmware-dist
+          gh release upload "$TAG" firmware-dist/* --clobber
+          gh release edit "$TAG" \
+            --notes "Complete official HG5382A3 image set: custom U-Boot, aarch64 migration/factory tools, Windows factory.bin generator, and ImmortalWrt firmware with MaoFan default theme. Use only with a verified original 256 MiB NAND backup and the official migration procedure."
+          rm -rf final-assets
+          gh release download "$TAG" -D final-assets --clobber
+          cd final-assets
+          find . -maxdepth 1 -type f ! -name SHA256SUMS-all.txt -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS-all.txt
+          gh release upload "$TAG" SHA256SUMS-all.txt --clobber
+          cat SHA256SUMS-all.txt
