@@ -294,7 +294,7 @@ jobs:
           EOF
           (cd dist && find . -maxdepth 1 -type f ! -name SHA256SUMS-all.txt -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS-all.txt)
           ls -lh dist
-          gh release create "$TAG" dist/* \
+          gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" \
             --title "HG5382A3 official 6.18 + MaoFan" \
             --notes "U-Boot, migration tools and the factory.bin generator are ready. The HG5382A3 + MaoFan sysupgrade firmware is still compiling and will be attached to this release when the firmware job finishes."
 
@@ -316,12 +316,12 @@ jobs:
           set -euo pipefail
           test -n "$TAG"
           ls -lh firmware-dist
-          gh release upload "$TAG" firmware-dist/* --clobber
-          gh release edit "$TAG" \
+          gh release upload "$TAG" firmware-dist/* -R "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" \
             --notes "Complete official HG5382A3 image set: custom U-Boot, aarch64 migration/factory tools, Windows factory.bin generator, and ImmortalWrt firmware with MaoFan default theme. Use only with a verified original 256 MiB NAND backup and the official migration procedure."
           rm -rf final-assets
-          gh release download "$TAG" -D final-assets --clobber
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D final-assets --clobber
           cd final-assets
           find . -maxdepth 1 -type f ! -name SHA256SUMS-all.txt -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS-all.txt
-          gh release upload "$TAG" SHA256SUMS-all.txt --clobber
+          gh release upload "$TAG" SHA256SUMS-all.txt -R "$GITHUB_REPOSITORY" --clobber
           cat SHA256SUMS-all.txt
