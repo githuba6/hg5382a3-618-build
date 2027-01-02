@@ -1,0 +1,16 @@
+{
+	"luci-app-jdxb": {
+		"description": "Grant access to luci-app-jdxb",
+		"read": {
+			"file": {
+				"/usr/libexec/jdxb-status": [ "exec" ],
+				"/etc/init.d/owjdxb": [ "exec" ]
+			}
+		},
+		"write": {
+			"file": {
+				"/etc/init.d/owjdxb": [ "exec" ]
+			}
+		}
+	}
+}
