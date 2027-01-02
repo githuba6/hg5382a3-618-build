@@ -1,0 +1,11 @@
+#!/bin/sh
+# Report whether the owjdxb runtime is alive (exit 0 = running).
+if pidof owjdxb >/dev/null 2>&1 \
+   || pidof ownbsvman >/dev/null 2>&1 \
+   || pidof owjdgjman >/dev/null 2>&1 \
+   || netstat -lnt 2>/dev/null | grep -q ':9118 '; then
+	echo running
+	exit 0
+fi
+echo stopped
+exit 1
