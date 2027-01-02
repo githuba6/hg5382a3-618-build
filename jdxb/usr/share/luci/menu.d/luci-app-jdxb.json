@@ -1,0 +1,13 @@
+{
+	"admin/services/jdxb": {
+		"title": "节点小宝",
+		"order": 70,
+		"action": {
+			"type": "view",
+			"path": "jdxb/main"
+		},
+		"depends": {
+			"acl": [ "luci-app-jdxb" ]
+		}
+	}
+}
