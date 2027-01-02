@@ -1,0 +1,23 @@
+#!/bin/sh /etc/rc.common
+# OpenWrt init script for the bundled owjdxb (Node XiaoBao / jdxb) runtime.
+
+START=95
+STOP=01
+
+PROG=/usr/share/owjdxb
+
+start() {
+	[ -x "$PROG/start.sh" ] || { echo "owjdxb not installed"; return 1; }
+	"$PROG/start.sh"
+}
+
+stop() {
+	[ -x "$PROG/stop.sh" ] && "$PROG/stop.sh"
+	return 0
+}
+
+restart() {
+	stop
+	sleep 1
+	start
+}
