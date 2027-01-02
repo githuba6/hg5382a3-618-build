@@ -1,0 +1,4 @@
+#!/bin/sh
+# Enable owjdxb on first boot after flashing.
+/etc/init.d/owjdxb enable
+exit 0
